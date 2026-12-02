@@ -1,0 +1,330 @@
+openapi: 3.0.3
+info:
+  title: MediaVault API
+  description: >
+    Digital asset management platform: secure upload, organization,
+    processing, search and delivery of media files.
+  version: "1.0.0"
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+  - apiKeyAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  schemas:
+    Asset:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        filename: { type: string }
+        original_filename: { type: string }
+        extension: { type: string }
+        mime_type: { type: string }
+        size_bytes: { type: integer }
+        checksum_sha256: { type: string }
+        width: { type: integer, nullable: true }
+        height: { type: integer, nullable: true }
+        folder_id: { type: string, format: uuid, nullable: true }
+        tags: { type: array, items: { type: string } }
+        processing_status: { type: string, enum: [pending, processing, ready, failed] }
+        is_duplicate: { type: boolean }
+        is_deleted: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+paths:
+  /auth/register:
+    post:
+      summary: Register a new organization and its first administrator
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [organization_name, organization_slug, email, password, full_name]
+              properties:
+                organization_name: { type: string }
+                organization_slug: { type: string, example: acme-media }
+                email: { type: string, format: email }
+                password: { type: string, format: password, minLength: 8 }
+                full_name: { type: string }
+      responses:
+        "201": { description: Created }
+        "400": { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "409": { description: Email or slug already taken }
+
+  /auth/login:
+    post:
+      summary: Authenticate and obtain access/refresh tokens
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200": { description: OK }
+        "401": { description: Invalid credentials }
+
+  /auth/me:
+    get:
+      summary: Current authenticated user
+      responses:
+        "200": { description: OK }
+
+  /assets:
+    post:
+      summary: Upload a single asset (multipart/form-data)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+                folder_id: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "400": { description: Validation error }
+        "413": { description: Storage quota exceeded }
+
+  /assets/bulk-upload:
+    post:
+      summary: Upload multiple assets at once
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files:
+                  type: array
+                  items: { type: string, format: binary }
+      responses:
+        "201": { description: All uploaded }
+        "207": { description: Partial success; see 'errors' in the response body }
+
+  /assets/{asset_id}:
+    get:
+      summary: Get asset metadata
+      parameters:
+        - { name: asset_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Asset" } } } }
+        "404": { description: Not found }
+    patch:
+      summary: Update asset metadata (filename, folder)
+      parameters:
+        - { name: asset_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK }
+    delete:
+      summary: Soft-delete an asset
+      parameters:
+        - { name: asset_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Deleted }
+
+  /assets/{asset_id}/download:
+    get:
+      summary: Get a time-limited download URL for the asset
+      parameters:
+        - { name: asset_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK }
+
+  /assets/{asset_id}/restore:
+    post:
+      summary: Restore a soft-deleted asset
+      parameters:
+        - { name: asset_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: OK }
+
+  /assets/bulk-delete:
+    post:
+      summary: Soft-delete multiple assets at once
+      responses:
+        "200": { description: OK }
+
+  /assets/bulk-move:
+    post:
+      summary: Move multiple assets into a folder
+      responses:
+        "200": { description: OK }
+
+  /search/assets:
+    get:
+      summary: Search/filter/sort/paginate assets
+      parameters:
+        - { name: filename, in: query, schema: { type: string } }
+        - { name: extension, in: query, schema: { type: string } }
+        - { name: tag, in: query, schema: { type: string } }
+        - { name: folder_id, in: query, schema: { type: string, format: uuid } }
+        - { name: sort_by, in: query, schema: { type: string, enum: [created_at, filename, size_bytes, updated_at] } }
+        - { name: sort_dir, in: query, schema: { type: string, enum: [asc, desc] } }
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: per_page, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        "200": { description: OK }
+
+  /folders:
+    get:
+      summary: List folders
+      responses: { "200": { description: OK } }
+    post:
+      summary: Create a folder
+      responses: { "201": { description: Created } }
+
+  /folders/{folder_id}:
+    patch:
+      summary: Rename or move a folder
+      parameters:
+        - { name: folder_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK } }
+    delete:
+      summary: Delete a folder
+      parameters:
+        - { name: folder_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "204": { description: Deleted } }
+
+  /tags:
+    get:
+      summary: List organization tags
+      responses: { "200": { description: OK } }
+    post:
+      summary: Create a tag
+      responses: { "201": { description: Created } }
+
+  /assets/{asset_id}/share-links:
+    post:
+      summary: Create a secure, expiring share link for an asset
+      parameters:
+        - { name: asset_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ttl_hours: { type: number }
+                password: { type: string }
+                allow_download: { type: boolean }
+                max_views: { type: integer }
+      responses: { "201": { description: Created } }
+    get:
+      summary: List share links for an asset
+      parameters:
+        - { name: asset_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK } }
+
+  /share-links/{link_id}:
+    delete:
+      summary: Revoke a share link
+      parameters:
+        - { name: link_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "204": { description: Revoked } }
+
+  /share/{token}/access:
+    post:
+      summary: Access a shared asset via its public token (no auth required)
+      security: []
+      parameters:
+        - { name: token, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password: { type: string }
+      responses:
+        "200": { description: OK }
+        "410": { description: Link expired, revoked, or view limit reached }
+
+  /jobs:
+    get:
+      summary: List background processing jobs for the organization
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+      responses: { "200": { description: OK } }
+
+  /jobs/{job_id}:
+    get:
+      summary: Get a single job's status
+      parameters:
+        - { name: job_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "200": { description: OK } }
+
+  /analytics/storage:
+    get:
+      summary: Organization storage usage report
+      responses: { "200": { description: OK } }
+
+  /analytics/asset-distribution:
+    get:
+      summary: Asset-type distribution summary
+      responses: { "200": { description: OK } }
+
+  /analytics/audit-log:
+    get:
+      summary: Organization audit log (administrator only)
+      responses: { "200": { description: OK } }
+
+  /analytics/export/assets.csv:
+    get:
+      summary: Export active asset metadata as CSV
+      responses:
+        "200":
+          description: OK
+          content:
+            text/csv: { schema: { type: string } }
+
+  /admin/members:
+    get:
+      summary: List organization members (administrator only)
+      responses: { "200": { description: OK } }
+    post:
+      summary: Invite a new member (administrator only)
+      responses: { "201": { description: Created } }
+
+  /admin/api-keys:
+    post:
+      summary: Create an API key (administrator only); raw key is shown once
+      responses: { "201": { description: Created } }
+
+  /admin/api-keys/{key_id}:
+    delete:
+      summary: Revoke an API key
+      parameters:
+        - { name: key_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { "204": { description: Revoked } }
